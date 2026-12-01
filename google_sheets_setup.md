@@ -105,49 +105,36 @@ function doOptions(e) {
 
 # 🤖 Chatbot Setup (Gemini)
 
-The website chatbot ("Aura") answers parents' questions about AuraMinds only and collects free-trial leads into a **Chatbot Leads** tab in the same Google Sheet. Your Gemini API key stays inside Google Apps Script, so it is never visible in the website code.
+The website chatbot ("Ask Aura") answers parents' questions about AuraMinds only and collects free-trial leads.
+It runs as a small server function on Vercel ([`api/chat.js`](api/chat.js)), so your Gemini API key stays private.
+**No Apps Script changes are needed** for the chatbot.
 
 ## Step 1: Get a Gemini API key
-1. Go to [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and click **Create API key**.
-2. Copy the key. Do **not** paste it into `index.html`.
+Go to [aistudio.google.com/apikey](https://aistudio.google.com/apikey) → **Create API key** → copy it.
 
-## Step 2: Replace the Apps Script code
-1. Open your leads Google Sheet → **Extensions** → **Apps Script**.
-2. Delete everything in `Code.gs` and paste the full contents of [`apps_script/Code.gs`](apps_script/Code.gs) from this project.
-   It keeps the existing "Book Free Trial" form working exactly as before (first sheet tab) and adds the chatbot.
-3. Click **Save**.
+## Step 2: Add it to Vercel (live site)
+1. **Vercel → your project → Settings → Environment Variables**.
+2. Add `GEMINI_API_KEY` = *your key*. Do **not** add a `VITE_` prefix (that would make it public).
+3. Optional: `GEMINI_MODEL` (default `gemini-2.5-flash`) and `ALLOWED_ORIGINS` (e.g. `https://auraminds.in`) so other sites can't use your chatbot.
+4. Redeploy the site.
 
-## Step 3: Add the key to Script Properties
-1. In Apps Script, click the ⚙️ **Project Settings** icon on the left.
-2. Scroll to **Script Properties** → **Add script property**:
-   * Property: `GEMINI_API_KEY` → Value: *your key*
-   * (Optional) Property: `GEMINI_MODEL` → Value: `gemini-2.5-flash` (the default; change it here to switch model without touching code)
-3. Click **Save script properties**.
+## Step 3: Add it locally (for testing on your computer)
+Put the same key in the project's `.env` file:
+```bash
+GEMINI_API_KEY=your-key-here
+```
+Then restart `npm run dev` and open the chat bubble (bottom-right).
 
-## Step 4: Test the key
-1. Back in the editor, pick the function **`testGemini`** from the dropdown at the top and click **Run**.
-2. Approve the permissions it asks for (it needs to call an external service).
-3. Open **Execution log**: you should see Aura's answer to "Is the first class free?".
-
-## Step 5: Redeploy
-1. **Deploy** → **Manage deployments** → click the ✏️ pencil on your existing deployment.
-2. Under **Version**, choose **New version** → **Deploy**.
-   The Web App URL stays the same, so the booking form keeps working.
-
-## Step 6: Connect the website
-1. In `.env`, set `VITE_CHATBOT_URL` to the same Web App URL as `VITE_GOOGLE_SCRIPT_URL`:
-   ```bash
-   VITE_CHATBOT_URL=https://script.google.com/macros/s/AKfycb.../exec
-   ```
-2. Add `VITE_CHATBOT_URL` in **Vercel → Project → Settings → Environment Variables** too.
-3. Redeploy the site. Open the chat bubble (bottom-right) and ask a question.
+## Where chat leads go
+When Aura has the child's name, grade and WhatsApp number, the lead is saved to the **same Google Sheet as the Book Free Trial form** (using `VITE_GOOGLE_SCRIPT_URL`).
+The **Best Time** column shows it came from the chat, e.g. `evening | via Aura chat | Parent: Priya | Interest: entrepreneurship`.
 
 ## Changing what the bot says
-Edit the `SYSTEM_PROMPT` text at the top of `Code.gs` (facts, rules, tone), save, and redeploy a **New version** (Step 5).
-Leads appear in the **Chatbot Leads** tab (created automatically on the first lead) with parent name, child name, grade, WhatsApp, best time and what they were interested in.
+Edit the `SYSTEM_PROMPT` text near the top of [`api/chat.js`](api/chat.js) (facts, rules, tone), then redeploy.
 
 ## Built-in safety limits
+* The key is only on the server; visitors never see it.
 * Is instructed to answer only AuraMinds / AI-education topics and politely refuse everything else (test it before going live).
 * Is instructed never to quote prices, dates or mentor names that are not in the prompt, and never to promise earnings.
-* Max 600 characters per message and 40 messages per visitor every 6 hours, to protect your Gemini bill.
+* Max 600 characters per message, 40 messages per chat, and about 12 messages per minute per visitor, to protect your Gemini bill.
 * Each chat saves at most one lead.

@@ -9,7 +9,6 @@ interface ImportMetaEnv {
   readonly REACT_APP_FACEBOOK_PIXEL_ID: string;
   readonly VITE_FACEBOOK_PIXEL_ID?: string;
   readonly VITE_GOOGLE_SCRIPT_URL?: string;
-  readonly VITE_CHATBOT_URL?: string;
 }
 
 interface ImportMeta {

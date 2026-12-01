@@ -1,27 +1,30 @@
 /**
- * AuraMinds: Google Apps Script backend
+ * "Ask Aura" chatbot backend: a Vercel Serverless Function at /api/chat.
  *
- * One Web App handles two things:
- *   1. The "Book Free Trial" form on the website (saved to the FIRST sheet tab, as before)
- *   2. The website chatbot: talks to Gemini and saves chat leads to a "Chatbot Leads" tab
+ * Runs on the server, so the Gemini API key is never sent to visitors' browsers.
  *
- * The Gemini API key is kept in Script Properties (never in the website code):
- *   Project Settings → Script Properties → Add property
- *     GEMINI_API_KEY = <your key>
- *     GEMINI_MODEL   = gemini-2.5-flash   (optional; this is the default)
+ * Environment variables (Vercel → Settings → Environment Variables, and .env locally):
+ *   GEMINI_API_KEY        required. Paste the key from Google AI Studio. Never prefix it with VITE_.
+ *   GEMINI_MODEL          optional, default "gemini-2.5-flash".
+ *   VITE_GOOGLE_SCRIPT_URL  the booking-form Apps Script URL; chat leads are saved to the same Google Sheet.
+ *   ALLOWED_ORIGINS       optional, comma-separated (e.g. https://auraminds.in). If set, other sites can't use this endpoint.
  */
 
-var DEFAULT_MODEL = 'gemini-2.5-flash';
-var CHAT_SHEET_NAME = 'Chatbot Leads';
-var MAX_MESSAGE_CHARS = 600;      // longest message a visitor can send
-var MAX_HISTORY_TURNS = 16;       // how much of the conversation is sent to Gemini
-var MAX_MESSAGES_PER_SESSION = 40; // stops one visitor from running up your Gemini bill
-var TIMEZONE = 'Asia/Kolkata';
+const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GOOGLE_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbxMkLnK86gOHDcyjyO2duiob5eVSnpcAN5ija3et0Uo28IJsJXkTUrAXuWtFtZgrks/exec';
+const MAX_MESSAGE_CHARS = 600; // longest message a visitor can send
+const MAX_HISTORY_TURNS = 16; // how much of the conversation is sent to Gemini
+const MAX_MESSAGES_PER_CHAT = 40; // stops one chat from running up the Gemini bill
+const RATE_LIMIT_PER_MINUTE = 12; // per IP, best effort (per server instance)
+
+const FALLBACK_REPLY =
+  'Sorry, I could not answer just now. You can still tap **Book Free Trial Class** and our team will contact you on WhatsApp.';
 
 // ---------------------------------------------------------------------------
 // What the chatbot knows and how it behaves. Edit this text to change answers.
 // ---------------------------------------------------------------------------
-var SYSTEM_PROMPT = [
+const SYSTEM_PROMPT = [
   'You are "Aura", the friendly admissions assistant on the AuraMinds website. You talk mostly with Indian parents, and sometimes students.',
   '',
   'YOUR TWO JOBS',
@@ -67,178 +70,161 @@ var SYSTEM_PROMPT = [
 ].join('\n');
 
 // ---------------------------------------------------------------------------
-// Router
-// ---------------------------------------------------------------------------
-function doPost(e) {
+const hits = new Map(); // ip -> timestamps of recent requests
+
+function rateLimited(ip) {
+  const now = Date.now();
+  const recent = (hits.get(ip) || []).filter((t) => now - t < 60_000);
+  recent.push(now);
+  hits.set(ip, recent);
+  if (hits.size > 5000) hits.clear();
+  return recent.length > RATE_LIMIT_PER_MINUTE;
+}
+
+async function callGemini(contents, env) {
+  const model = (env.GEMINI_MODEL || DEFAULT_MODEL).trim();
+  const generationConfig = { temperature: 0.6, maxOutputTokens: 600 };
+  // 2.5 Flash "thinks" by default, which is slower and uses up the output budget; turn it off for chat.
+  if (/2\.5-flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents,
+        generationConfig,
+      }),
+    },
+  );
+  if (!res.ok) {
+    console.error('Gemini error', res.status, (await res.text()).slice(0, 500));
+    return '';
+  }
+  const data = await res.json();
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  return parts.map((p) => p.text || '').join('').trim();
+}
+
+/** Saves the lead to the same Google Sheet as the "Book Free Trial" form. */
+async function saveLead(lead, env) {
+  let phone = String(lead.whatsapp || '').replace(/[^\d+]/g, '');
+  if (!lead.childName || phone.replace('+', '').length < 8) return false;
+  if (phone.length === 10 && !phone.startsWith('+')) phone = '+91' + phone;
+
+  const notes = [
+    lead.bestTime || '',
+    'via Aura chat',
+    lead.parentName ? `Parent: ${lead.parentName}` : '',
+    lead.interest ? `Interest: ${lead.interest}` : '',
+  ].filter(Boolean).join(' | ');
+
+  const form = new URLSearchParams({
+    childName: String(lead.childName).slice(0, 80),
+    grade: String(lead.grade || '').slice(0, 20),
+    whatsapp: phone,
+    bestTime: notes.slice(0, 300),
+  });
+  const url = (env.VITE_GOOGLE_SCRIPT_URL || DEFAULT_GOOGLE_SCRIPT_URL).trim();
   try {
-    var body = null;
-    if (e.postData && e.postData.contents && e.postData.type !== 'application/x-www-form-urlencoded') {
-      try { body = JSON.parse(e.postData.contents); } catch (ignore) { body = null; }
-    }
-    if (body && body.action === 'chat') {
-      return json_(handleChat_(body));
-    }
-    return json_(handleTrialForm_(e.parameter && Object.keys(e.parameter).length ? e.parameter : (body || {})));
-  } catch (error) {
-    return json_({ status: 'error', message: String(error) });
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+      redirect: 'follow',
+    });
+    return res.ok;
+  } catch (err) {
+    console.error('Lead save failed', err);
+    return false;
   }
 }
 
-function doGet() {
-  return json_({ status: 'ok', service: 'AuraMinds' });
-}
-
-// ---------------------------------------------------------------------------
-// 1. Book Free Trial form (unchanged behaviour: first sheet tab)
-// ---------------------------------------------------------------------------
-function handleTrialForm_(params) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
-  var whatsapp = String(params.whatsapp || '');
-  if (whatsapp.indexOf('+') === 0) whatsapp = "'" + whatsapp;
-  sheet.appendRow([
-    timestamp_(),
-    params.childName || '',
-    params.grade || '',
-    whatsapp,
-    params.bestTime || ''
-  ]);
-  return { status: 'success', message: 'Lead saved successfully!' };
-}
-
-// ---------------------------------------------------------------------------
-// 2. Chatbot
-// ---------------------------------------------------------------------------
-function handleChat_(body) {
-  var sessionId = String(body.sessionId || '').slice(0, 64);
-  var history = Array.isArray(body.messages) ? body.messages : [];
-  if (!sessionId || !history.length) {
-    return { status: 'error', reply: 'Sorry, something went wrong. Please try again.' };
+/**
+ * Framework-agnostic core, used by the Vercel handler below and by the Vite dev server.
+ * @returns {Promise<{status: number, body: object}>}
+ */
+export async function handleChat(body, env, { ip = 'unknown', origin = '' } = {}) {
+  const allowed = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (allowed.length && origin && !allowed.includes(origin)) {
+    return { status: 403, body: { status: 'error', reply: 'Not allowed.' } };
+  }
+  if (!env.GEMINI_API_KEY) {
+    console.error('GEMINI_API_KEY is not set');
+    return { status: 500, body: { status: 'error', reply: FALLBACK_REPLY } };
+  }
+  if (rateLimited(ip)) {
+    return { status: 429, body: { status: 'limit', reply: 'You are sending messages very fast. Please wait a moment and try again.' } };
   }
 
-  // Per-visitor limit
-  var cache = CacheService.getScriptCache();
-  var countKey = 'count_' + sessionId;
-  var count = Number(cache.get(countKey) || 0) + 1;
-  cache.put(countKey, String(count), 21600); // 6 hours
-  if (count > MAX_MESSAGES_PER_SESSION) {
+  const history = Array.isArray(body?.messages) ? body.messages : [];
+  if (!history.length) return { status: 400, body: { status: 'error', reply: FALLBACK_REPLY } };
+
+  if (history.filter((m) => m && m.role === 'user').length > MAX_MESSAGES_PER_CHAT) {
     return {
-      status: 'limit',
-      reply: 'Thanks for all your questions! Our team can answer the rest personally. Tap **Book Free Trial** and we will reach you on WhatsApp.'
+      status: 200,
+      body: {
+        status: 'limit',
+        reply: 'Thanks for all your questions! Our team can answer the rest personally. Tap **Book Free Trial Class** and we will reach you on WhatsApp.',
+      },
     };
   }
 
-  // Clean the conversation: only user/model turns, trimmed, last N turns, must end with the user
-  var contents = history.slice(-MAX_HISTORY_TURNS).map(function (m) {
-    return {
-      role: m.role === 'user' ? 'user' : 'model',
-      parts: [{ text: String(m.text || '').slice(0, m.role === 'user' ? MAX_MESSAGE_CHARS : 2000) }]
-    };
-  }).filter(function (m) { return m.parts[0].text.trim(); });
+  // Clean the conversation: user/model turns only, trimmed, last N, must start and end with the user
+  const contents = history
+    .slice(-MAX_HISTORY_TURNS)
+    .map((m) => ({
+      role: m?.role === 'user' ? 'user' : 'model',
+      parts: [{ text: String(m?.text || '').slice(0, m?.role === 'user' ? MAX_MESSAGE_CHARS : 2000) }],
+    }))
+    .filter((m) => m.parts[0].text.trim());
   while (contents.length && contents[0].role !== 'user') contents.shift();
   if (!contents.length || contents[contents.length - 1].role !== 'user') {
-    return { status: 'error', reply: 'Sorry, something went wrong. Please try again.' };
+    return { status: 400, body: { status: 'error', reply: FALLBACK_REPLY } };
   }
 
-  var raw = callGemini_(contents);
-  if (!raw) {
-    return {
-      status: 'error',
-      reply: 'Sorry, I could not answer just now. You can still tap **Book Free Trial** and our team will contact you on WhatsApp.'
-    };
+  let raw = '';
+  try {
+    raw = await callGemini(contents, env);
+  } catch (err) {
+    console.error('Gemini request failed', err);
   }
+  if (!raw) return { status: 200, body: { status: 'error', reply: FALLBACK_REPLY } };
 
-  // Pull out the lead tag, if any
-  var leadCaptured = false;
-  var reply = raw;
-  var match = raw.match(/\[\[LEAD\]\]\s*(\{[\s\S]*?\})/);
+  // Pull out the lead tag, if the bot produced one
+  let reply = raw;
+  let leadCaptured = false;
+  const match = raw.match(/\[\[LEAD\]\]\s*(\{[\s\S]*?\})/);
   if (match) {
     reply = raw.replace(match[0], '').trim();
-    var leadKey = 'lead_' + sessionId;
-    if (!cache.get(leadKey)) {
-      try {
-        var lead = JSON.parse(match[1]);
-        if (saveChatLead_(lead, sessionId)) {
-          leadCaptured = true;
-          cache.put(leadKey, '1', 21600);
-        }
-      } catch (ignore) { /* malformed JSON from the model: keep chatting */ }
+    if (body.leadCaptured) {
+      leadCaptured = true; // already saved earlier in this chat
     } else {
-      leadCaptured = true;
+      try {
+        leadCaptured = await saveLead(JSON.parse(match[1]), env);
+      } catch {
+        /* malformed JSON from the model: keep chatting */
+      }
     }
   }
   reply = reply.replace(/\[\[LEAD\]\][\s\S]*$/, '').trim(); // never show a stray tag
 
-  return { status: 'success', reply: reply, leadCaptured: leadCaptured };
+  return { status: 200, body: { status: 'success', reply: reply || FALLBACK_REPLY, leadCaptured } };
 }
 
-function callGemini_(contents) {
-  var props = PropertiesService.getScriptProperties();
-  var apiKey = props.getProperty('GEMINI_API_KEY');
-  if (!apiKey) throw new Error('GEMINI_API_KEY is missing in Script Properties');
-  var model = props.getProperty('GEMINI_MODEL') || DEFAULT_MODEL;
-
-  var payload = {
-    system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-    contents: contents,
-    generationConfig: { temperature: 0.6, maxOutputTokens: 600 }
-  };
-  // 2.5 Flash "thinks" by default, which is slower and eats the output budget; turn it off for chat.
-  if (/2\.5-flash/.test(model)) payload.generationConfig.thinkingConfig = { thinkingBudget: 0 };
-
-  var res = UrlFetchApp.fetch(
-    'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
-    {
-      method: 'post',
-      contentType: 'application/json',
-      headers: { 'x-goog-api-key': apiKey },
-      payload: JSON.stringify(payload),
-      muteHttpExceptions: true
-    }
-  );
-  if (res.getResponseCode() !== 200) {
-    console.error('Gemini error ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 500));
-    return '';
+/** Vercel Serverless Function entry point. */
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ status: 'error', reply: 'Method not allowed' });
   }
-  var data = JSON.parse(res.getContentText());
-  var parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
-  return parts.map(function (p) { return p.text || ''; }).join('').trim();
-}
-
-function saveChatLead_(lead, sessionId) {
-  var digits = String(lead.whatsapp || '').replace(/[^\d+]/g, '');
-  if (!lead.childName || digits.replace('+', '').length < 8) return false;
-  if (digits.length === 10 && digits.indexOf('+') !== 0) digits = '+91' + digits;
-
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName(CHAT_SHEET_NAME);
-  if (!sheet) {
-    sheet = ss.insertSheet(CHAT_SHEET_NAME);
-    sheet.appendRow(['Timestamp', 'Parent Name', "Child's Name", 'Grade', 'WhatsApp Number', 'Best Time', 'Interest', 'Session ID']);
-    sheet.setFrozenRows(1);
+  let body = req.body;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch { body = {}; }
   }
-  sheet.appendRow([
-    timestamp_(),
-    String(lead.parentName || '').slice(0, 80),
-    String(lead.childName || '').slice(0, 80),
-    String(lead.grade || '').slice(0, 20),
-    "'" + digits,
-    String(lead.bestTime || '').slice(0, 40),
-    String(lead.interest || '').slice(0, 200),
-    sessionId
-  ]);
-  return true;
-}
-
-// ---------------------------------------------------------------------------
-function timestamp_() {
-  return new Date().toLocaleString('en-US', { timeZone: TIMEZONE });
-}
-
-function json_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
-}
-
-/** Run this once from the editor to check your key works (View → Logs). */
-function testGemini() {
-  console.log(callGemini_([{ role: 'user', parts: [{ text: 'Is the first class free?' }] }]));
+  const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
+  const { status, body: out } = await handleChat(body || {}, process.env, { ip, origin: req.headers.origin || '' });
+  return res.status(status).json(out);
 }
