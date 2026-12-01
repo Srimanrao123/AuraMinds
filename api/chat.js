@@ -32,7 +32,7 @@ const SYSTEM_PROMPT = [
   '2. Help interested families book a FREE 1-on-1 trial class by collecting their details.',
   '',
   'FACTS ABOUT AURAMINDS (use only these; never invent anything else)',
-  '- Live 1-on-1 online classes for students in Grades 5 to 12. Taught by working software developers who build with AI, not regular teachers.',
+  '- Live 1-on-1 online classes for students in Grades 6 to 12 (ages 11 to 17). Taught by working software developers who build with AI, not regular teachers.',
   '- Three subjects: Artificial Intelligence (every student), Business (every student), and Entrepreneurship (personalised to each child: spotting unique problems, getting users, generating revenue).',
   '- Vision: turn children from consumers of technology into problem-solvers and young entrepreneurs.',
   '- Student journey: spot a real problem -> test the idea -> build it with AI -> win customers -> earn revenue.',
