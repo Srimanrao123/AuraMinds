@@ -33,6 +33,23 @@ src="https://www.facebook.com/tr?id=${pixelId}&ev=PageView&noscript=1"
   };
 }
 
+// Booking form endpoint used before env variables existed. Kept as a fallback so the
+// "Book Free Trial" form never silently stops saving leads if the env variable is missing.
+const DEFAULT_GOOGLE_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbxMkLnK86gOHDcyjyO2duiob5eVSnpcAN5ija3et0Uo28IJsJXkTUrAXuWtFtZgrks/exec';
+
+/** Replaces %%NAME%% placeholders in index.html with values from .env (as JSON-safe strings). */
+function htmlEnvPlugin(values: Record<string, string>): Plugin {
+  return {
+    name: 'inject-html-env',
+    transformIndexHtml(html) {
+      return html.replace(/%%([A-Z0-9_]+)%%/g, (match, key: string) =>
+        key in values ? JSON.stringify(values[key]).slice(1, -1) : match,
+      );
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), ['REACT_APP_', 'VITE_']);
   const pixelId =
@@ -40,8 +57,14 @@ export default defineConfig(({ mode }) => {
     env.VITE_FACEBOOK_PIXEL_ID?.trim() ||
     '';
 
+  const htmlEnv = {
+    VITE_GOOGLE_SCRIPT_URL: env.VITE_GOOGLE_SCRIPT_URL?.trim() || DEFAULT_GOOGLE_SCRIPT_URL,
+    // Same Apps Script Web App as the booking form once Code.gs is redeployed; empty = chatbot shows a fallback message.
+    VITE_CHATBOT_URL: env.VITE_CHATBOT_URL?.trim() || '',
+  };
+
   return {
-    plugins: [react(), metaPixelHtmlPlugin(pixelId)],
+    plugins: [react(), metaPixelHtmlPlugin(pixelId), htmlEnvPlugin(htmlEnv)],
     envPrefix: ['VITE_', 'REACT_APP_'],
   };
 });

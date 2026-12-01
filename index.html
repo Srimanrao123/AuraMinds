@@ -1871,8 +1871,8 @@
         const successDismissBtn = document.getElementById('success-dismiss-btn');
         const successChildName = document.getElementById('success-child-name');
 
-        // Configurable script endpoint (Paste your Web App URL here from google_sheets_setup.md)
-        const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxMkLnK86gOHDcyjyO2duiob5eVSnpcAN5ija3et0Uo28IJsJXkTUrAXuWtFtZgrks/exec";
+        // Booking form endpoint: VITE_GOOGLE_SCRIPT_URL in .env (see .env.example and google_sheets_setup.md)
+        const GOOGLE_SCRIPT_URL = "%%VITE_GOOGLE_SCRIPT_URL%%"; // set in .env
 
         function openModal() {
             applyModal.classList.remove('opacity-0', 'pointer-events-none');
@@ -2099,9 +2099,9 @@
 
     <script>
         (function () {
-            // Paste the Web App URL of the Apps Script in apps_script/Code.gs (see google_sheets_setup.md).
-            // It can be the same URL as GOOGLE_SCRIPT_URL once that script has been updated and redeployed.
-            const CHATBOT_URL = "";
+            // Chatbot endpoint: VITE_CHATBOT_URL in .env (see .env.example and google_sheets_setup.md).
+            // It can be the same URL as VITE_GOOGLE_SCRIPT_URL once apps_script/Code.gs is redeployed.
+            const CHATBOT_URL = "%%VITE_CHATBOT_URL%%"; // set in .env
 
             const STORE_KEY = 'auraChat.v1';
             const WELCOME = "Hi, I'm **Aura** from AuraMinds! 👋\n\nI can tell you how we help Grade 5–12 students learn **AI, business and entrepreneurship**, and help you book a **free 1-on-1 trial class**.\n\nWhat would you like to know?";

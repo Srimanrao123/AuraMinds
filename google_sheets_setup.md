@@ -93,13 +93,13 @@ function doOptions(e) {
 
 ## 🔗 Step 4: Link It to your Landing Page
 
-1. Open [index.html](file:///Users/srimanrao/projects/AuraMinds/index.html).
-2. Scroll to the bottom script section (search for `GOOGLE_SCRIPT_URL`).
-3. Replace the placeholder URL with your copied Web App URL:
-   ```javascript
-   const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycb.../exec";
+1. Open the `.env` file in the project (copy `.env.example` to `.env` if it doesn't exist).
+2. Set your copied Web App URL:
+   ```bash
+   VITE_GOOGLE_SCRIPT_URL=https://script.google.com/macros/s/AKfycb.../exec
    ```
-4. Save the file. All submissions will now flow directly into your Google Sheet in real time!
+3. Add the same variable in **Vercel → Project → Settings → Environment Variables**, then redeploy.
+4. All submissions will now flow directly into your Google Sheet in real time!
 
 ---
 
@@ -135,12 +135,12 @@ The website chatbot ("Aura") answers parents' questions about AuraMinds only and
    The Web App URL stays the same, so the booking form keeps working.
 
 ## Step 6: Connect the website
-1. In `index.html`, search for `CHATBOT_URL`.
-2. Paste the same Web App URL you used for `GOOGLE_SCRIPT_URL`:
-   ```javascript
-   const CHATBOT_URL = "https://script.google.com/macros/s/AKfycb.../exec";
+1. In `.env`, set `VITE_CHATBOT_URL` to the same Web App URL as `VITE_GOOGLE_SCRIPT_URL`:
+   ```bash
+   VITE_CHATBOT_URL=https://script.google.com/macros/s/AKfycb.../exec
    ```
-3. Save and publish the site. Open the chat bubble (bottom-right) and ask a question.
+2. Add `VITE_CHATBOT_URL` in **Vercel → Project → Settings → Environment Variables** too.
+3. Redeploy the site. Open the chat bubble (bottom-right) and ask a question.
 
 ## Changing what the bot says
 Edit the `SYSTEM_PROMPT` text at the top of `Code.gs` (facts, rules, tone), save, and redeploy a **New version** (Step 5).
