@@ -100,3 +100,54 @@ function doOptions(e) {
    const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycb.../exec";
    ```
 4. Save the file. All submissions will now flow directly into your Google Sheet in real time!
+
+---
+
+# 🤖 Chatbot Setup (Gemini)
+
+The website chatbot ("Aura") answers parents' questions about AuraMinds only and collects free-trial leads into a **Chatbot Leads** tab in the same Google Sheet. Your Gemini API key stays inside Google Apps Script, so it is never visible in the website code.
+
+## Step 1: Get a Gemini API key
+1. Go to [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and click **Create API key**.
+2. Copy the key. Do **not** paste it into `index.html`.
+
+## Step 2: Replace the Apps Script code
+1. Open your leads Google Sheet → **Extensions** → **Apps Script**.
+2. Delete everything in `Code.gs` and paste the full contents of [`apps_script/Code.gs`](apps_script/Code.gs) from this project.
+   It keeps the existing "Book Free Trial" form working exactly as before (first sheet tab) and adds the chatbot.
+3. Click **Save**.
+
+## Step 3: Add the key to Script Properties
+1. In Apps Script, click the ⚙️ **Project Settings** icon on the left.
+2. Scroll to **Script Properties** → **Add script property**:
+   * Property: `GEMINI_API_KEY` → Value: *your key*
+   * (Optional) Property: `GEMINI_MODEL` → Value: `gemini-2.5-flash` (the default; change it here to switch model without touching code)
+3. Click **Save script properties**.
+
+## Step 4: Test the key
+1. Back in the editor, pick the function **`testGemini`** from the dropdown at the top and click **Run**.
+2. Approve the permissions it asks for (it needs to call an external service).
+3. Open **Execution log**: you should see Aura's answer to "Is the first class free?".
+
+## Step 5: Redeploy
+1. **Deploy** → **Manage deployments** → click the ✏️ pencil on your existing deployment.
+2. Under **Version**, choose **New version** → **Deploy**.
+   The Web App URL stays the same, so the booking form keeps working.
+
+## Step 6: Connect the website
+1. In `index.html`, search for `CHATBOT_URL`.
+2. Paste the same Web App URL you used for `GOOGLE_SCRIPT_URL`:
+   ```javascript
+   const CHATBOT_URL = "https://script.google.com/macros/s/AKfycb.../exec";
+   ```
+3. Save and publish the site. Open the chat bubble (bottom-right) and ask a question.
+
+## Changing what the bot says
+Edit the `SYSTEM_PROMPT` text at the top of `Code.gs` (facts, rules, tone), save, and redeploy a **New version** (Step 5).
+Leads appear in the **Chatbot Leads** tab (created automatically on the first lead) with parent name, child name, grade, WhatsApp, best time and what they were interested in.
+
+## Built-in safety limits
+* Is instructed to answer only AuraMinds / AI-education topics and politely refuse everything else (test it before going live).
+* Is instructed never to quote prices, dates or mentor names that are not in the prompt, and never to promise earnings.
+* Max 600 characters per message and 40 messages per visitor every 6 hours, to protect your Gemini bill.
+* Each chat saves at most one lead.
